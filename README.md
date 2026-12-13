@@ -1,3 +1,5 @@
+<img src="images/icon.png" width="80" alt="Craft & Market icon" align="right" />
+
 # Craft & Market
 
 A Dalamud plugin for Final Fantasy XIV that ranks craftable Market Board items by difficulty, estimated profit, or sales volume. It uses local game data for recipes and [Universalis](https://universalis.app/) for market prices.
@@ -40,3 +42,4 @@ dotnet run --project Tests -- "C:\path\to\game\sqpack"
 ```
 
 Add `--live` after the path to exercise the Universalis integration. The packaged plugin is written to `bin/Release/CraftMarket/latest.zip`.
+
