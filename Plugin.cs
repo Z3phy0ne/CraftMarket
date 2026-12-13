@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Game.Command;
 using Dalamud.Game.Inventory;
 using Dalamud.Plugin;
@@ -37,8 +38,7 @@ public sealed partial class Plugin : IDalamudPlugin
     float demand = 0.1f;
     Plan? selected;
     const int PageSize = 40;
-    static readonly Vector4 Mint = new(0.36f, 0.9f, 0.72f, 1);
-    static readonly Vector4 Gold = new(1, 0.8f, 0.4f, 1);
+    bool scrollTop;
     static readonly string[] Sorts = ["Difficulty", "Profit", "Units sold per day", "Return on investment", "Cost", "Name"];
     static readonly string[] Professions = ["All jobs", .. Catalog.Jobs];
     static readonly string[] Tabs = ["Opportunities", "Catalog", "Recipe", "Shopping list"];
@@ -92,6 +92,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     void Finish()
     {
+        progress = 0;
         dirty = true;
         scan?.Dispose();
         scan = null;
@@ -123,6 +124,7 @@ public sealed partial class Plugin : IDalamudPlugin
                     {
                         for (int i = Math.Max(0, ((n - 1) / 80) * 80); i < n; i++) prices.Remove(ids[i]);
                         foreach (var pair in result) prices[pair.Key] = pair.Value;
+                        progress = (float)n / ids.Length;
                         status = $"Universalis   {n:N0} / {ids.Length:N0}";
                         dirty = true;
                     });
@@ -166,25 +168,33 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         while (updates.TryDequeue(out var update)) update();
         if (!visible) return;
-        ImGui.SetNextWindowSize(new Vector2(1040, 690), ImGuiCond.FirstUseEver);
-        if (!ImGui.Begin("Craft & Market###CraftMarket", ref visible)) { ImGui.End(); return; }
+        Theme();
         try
         {
-            if (!loading.IsCompletedSuccessfully)
-            {
-                ImGui.TextWrapped(loading.Exception?.GetBaseException().Message ?? "Loading recipes and material sources…");
-                return;
-            }
-            catalog = loading.Result;
-            if (!player.IsLoaded) { ImGui.TextUnformatted("Log in to use Craft & Market."); return; }
-            Snapshot();
-            Header();
-            ImGui.Separator();
-            if (tab <= 1) ListView();
-            else if (tab == 2) Detail();
-            else Shopping();
+            ImGui.SetNextWindowSizeConstraints(new Vector2(59 * U, 31 * U), new Vector2(float.MaxValue));
+            ImGui.SetNextWindowSize(new Vector2(70 * U, 46 * U), ImGuiCond.FirstUseEver);
+            if (!ImGui.Begin("Craft & Market###CraftMarket", ref visible)) { ImGui.End(); return; }
+            try { Content(); }
+            finally { ImGui.End(); }
         }
-        finally { ImGui.End(); }
+        finally { EndTheme(); }
+    }
+
+    void Content()
+    {
+        if (!loading.IsCompletedSuccessfully)
+        {
+            ImGui.TextWrapped(loading.Exception?.GetBaseException().Message ?? "Loading recipes and material sources…");
+            return;
+        }
+        catalog = loading.Result;
+        if (!player.IsLoaded) { ImGui.TextUnformatted("Log in to use Craft & Market."); return; }
+        Snapshot();
+        Header();
+        ImGui.Separator();
+        if (tab <= 1) ListView();
+        else if (tab == 2) Detail();
+        else Shopping();
     }
 
     void Switch(int index)
@@ -197,38 +207,6 @@ public sealed partial class Plugin : IDalamudPlugin
         tab = index;
         dirty = true;
     }
-    void Header()
-    {
-        ImGui.SetNextItemWidth(160);
-        ImGui.BeginDisabled(scan != null);
-        if (ImGui.BeginCombo("##world", catalog.Worlds.GetValueOrDefault(world) ?? "Select world"))
-        {
-            foreach (var w in catalog.Worlds.OrderBy(x => x.Value))
-                if (ImGui.Selectable(w.Value, w.Key == world)) SetWorld(w.Key);
-            ImGui.EndCombo();
-        }
-        ImGui.SameLine();
-        if (ImGui.Button("Scan all items")) Start(catalog.All, false);
-        ImGui.SameLine();
-        if (ImGui.Button("Scan filtered items")) Start(Matching(), false);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Scans items matching the name, job, level and HQ filters. Price and sales filters apply after the scan.");
-        ImGui.EndDisabled();
-        if (scan != null) { ImGui.SameLine(); if (ImGui.Button("Stop")) scan?.Cancel(); }
-        ImGui.TextWrapped(status);
-        for (int i = 0; i < Tabs.Length; i++)
-        {
-            if (i != 0) ImGui.SameLine();
-            if (tab == i) ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(.09f, .42f, .37f, 1));
-            bool click = ImGui.Button(i == 3 ? $"{Tabs[i]} ({basket.Count})" : Tabs[i]);
-            if (tab == i) ImGui.PopStyleColor();
-            if (click) Switch(i);
-        }
-        ImGui.SameLine();
-        if (ImGui.Checkbox("HQ output", ref hq)) { dirty = true; page = 0; }
-        ImGui.SameLine(); ImGui.SetNextItemWidth(95);
-        if (ImGui.InputInt("Fee %", ref fee)) { fee = Math.Clamp(fee, 0, 100); dirty = true; }
-    }
-
     IEnumerable<Plan> Matching() => catalog.All.Where(p =>
         (job == 0 || p.Job == job - 1) && (!myLevel || levels[p.Job] >= p.Level) &&
         (!hq || p.Hq) && catalog.Name(p.Id).Contains(search.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -252,7 +230,7 @@ public sealed partial class Plugin : IDalamudPlugin
         dirty = false;
     }
 
-    static string Gil(long? value) => value?.ToString("N0") ?? "–";
+    static string Gil(long? value) => value?.ToString("N0") ?? "-";
     static string Age(long time)
     {
         if (time <= 0) return "?";
@@ -260,64 +238,101 @@ public sealed partial class Plugin : IDalamudPlugin
         return minutes < 60 ? $"{minutes} min" : minutes < 1440 ? $"{minutes / 60} h" : $"{minutes / 1440} d";
     }
 
+    void Filters()
+    {
+        bool changed = false;
+        if (ImGui.BeginTable("filters", 4, ImGuiTableFlags.SizingStretchProp))
+        {
+            foreach (var weight in new[] { 1.35f, 1f, 1.15f, 1f })
+                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthStretch, weight);
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            changed |= ImGui.InputTextWithHint("##find", "Search by item name", ref search, 120);
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            changed |= ImGui.Combo("##job", ref job, Professions, Professions.Length);
+            ImGui.TableNextColumn(); ImGui.SetNextItemWidth(-1);
+            changed |= ImGui.Combo("##sort", ref sort, Sorts, Sorts.Length);
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Sort recipes by this column");
+            ImGui.TableNextColumn();
+            changed |= Toggle("Within my levels", ref myLevel);
+            if (tab == 0)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn(); ImGui.AlignTextToFramePadding(); ImGui.TextColored(Soft, "Min. profit");
+                ImGui.SameLine(); ImGui.SetNextItemWidth(-1);
+                changed |= ImGui.InputInt("##min", ref minimum, 0, 0);
+                ImGui.TableNextColumn(); ImGui.AlignTextToFramePadding(); ImGui.TextColored(Soft, "Budget");
+                ImGui.SameLine(); ImGui.SetNextItemWidth(-1);
+                changed |= ImGui.InputInt("##budget", ref budget, 0, 0);
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Maximum cost per craft in gil. Set to 0 for no limit.");
+                budget = Math.Max(0, budget);
+                ImGui.TableNextColumn(); ImGui.AlignTextToFramePadding(); ImGui.TextColored(Soft, "Min. units/day");
+                ImGui.SameLine(); ImGui.SetNextItemWidth(-1);
+                changed |= ImGui.InputFloat("##daily", ref demand, 0, 0, "%.2f");
+                demand = Math.Max(0, demand);
+                ImGui.TableNextColumn();
+                changed |= Toggle("Last 24h", ref fresh);
+            }
+            ImGui.EndTable();
+        }
+        if (changed) { dirty = true; page = 0; scrollTop = true; }
+    }
+
+    static readonly string[] Columns = ["Item", "Job / Lv.", "Difficulty", "Price", "Cost", "Profit", "Units/day", "Age"];
     void ListView()
     {
-        ImGui.SetNextItemWidth(220);
-        bool changed = ImGui.InputTextWithHint("##find", "Item name", ref search, 120);
-        ImGui.SameLine(); ImGui.SetNextItemWidth(120);
-        changed |= ImGui.Combo("##job", ref job, Professions, Professions.Length);
-        ImGui.SameLine(); ImGui.SetNextItemWidth(165);
-        changed |= ImGui.Combo("Sort by", ref sort, Sorts, Sorts.Length);
-        ImGui.SameLine(); changed |= ImGui.Checkbox("Within my levels", ref myLevel);
-        if (tab == 0)
-        {
-            ImGui.SetNextItemWidth(120);
-            changed |= ImGui.InputInt("Min. profit", ref minimum, 1000, 10000);
-            ImGui.SameLine(); ImGui.SetNextItemWidth(125);
-            changed |= ImGui.InputInt("Budget (0 = unlimited)", ref budget, 10000, 100000);
-            budget = Math.Max(0, budget);
-            ImGui.SameLine(); ImGui.SetNextItemWidth(85);
-            changed |= ImGui.InputFloat("Min. units/day", ref demand, 0, 0, "%.2f");
-            demand = Math.Max(0, demand);
-            ImGui.SameLine(); changed |= ImGui.Checkbox("Last 24h", ref fresh);
-        }
-        if (changed) { dirty = true; page = 0; }
+        Filters();
         if (dirty) Rebuild();
         var pages = Math.Max(1, (rows.Count + PageSize - 1) / PageSize);
-        if (ImGui.Button("<") && page > 0) page--;
-        ImGui.SameLine(); ImGui.TextUnformatted($"{page + 1} / {pages}"); ImGui.SameLine();
-        if (ImGui.Button(">") && page + 1 < pages) page++;
-        ImGui.SameLine(); ImGui.TextDisabled($"{rows.Count:N0} recipes   ·   Unit price, cost and profit per craft   ·   Age of oldest price");
+        ImGui.Separator();
         if (rows.Count == 0)
         {
-            ImGui.TextWrapped(tab == 0 ? "Scan the market or adjust your filters. The catalog also shows recipes without prices or sales history." : "No recipes match your filters.");
+            Empty(FontAwesomeIcon.SearchDollar, prices.Count == 0 && tab == 0 ? "Find your first opportunity" : "No matching recipes",
+                tab == 0 ? "Scan the market or adjust your filters. The catalog also shows recipes without prices or sales history." : "Try another item name, job or quality.");
+            if (tab == 0 && ImGui.Button("Browse catalog")) Switch(1);
             return;
         }
-        if (!ImGui.BeginTable("offers", 8, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable | ImGuiTableFlags.BordersInnerV)) return;
-        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3);
-        foreach (var col in new[] { "Job / Lv.", "Difficulty", "Price", "Cost", "Profit", "Units/day", "Age" })
-            ImGui.TableSetupColumn(col, ImGuiTableColumnFlags.WidthStretch, 1);
-        ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(Cyan, $"{rows.Count:N0} recipes");
+        ImGui.SameLine(); ImGui.TextColored(Soft, "Price per unit   ·   Cost and profit per craft");
+        ImGui.SameLine();
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, Width - 12 * U));
+        ImGui.BeginDisabled(page == 0);
+        if (ImGui.Button("<")) { page--; scrollTop = true; }
+        ImGui.EndDisabled(); ImGui.SameLine();
+        ImGui.TextUnformatted($"{page + 1} / {pages}");
+        ImGui.SameLine(); ImGui.BeginDisabled(page + 1 >= pages);
+        if (ImGui.Button(">")) { page++; scrollTop = true; }
+        ImGui.EndDisabled();
+        if (!ImGui.BeginTable("marketRows", 8, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable)) return;
+        if (scrollTop) { ImGui.SetScrollY(0); scrollTop = false; }
+        foreach (var col in Columns)
+            ImGui.TableSetupColumn(col, ImGuiTableColumnFlags.WidthStretch, col switch { "Item" => 3.2f, "Age" => .8f, "Price" or "Cost" or "Profit" => 1.23f, _ => 1f });
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+        for (int i = 0; i < Columns.Length; i++)
+        {
+            ImGui.TableNextColumn();
+            if (i < 2) ImGui.TextColored(Cyan, Columns[i]);
+            else Amount(Columns[i], Cyan);
+            if (i == 2 && ImGui.IsItemHovered()) ImGui.SetTooltip("Lower scores mean easier recipes. Includes level, stars, ingredients, books, specialization and Expert difficulty.");
+            if (i == 7 && ImGui.IsItemHovered()) ImGui.SetTooltip("Age of the oldest price used for this recipe.");
+        }
         foreach (var r in rows.Skip(page * PageSize).Take(PageSize))
         {
             var p = r.Plan;
             ImGui.TableNextRow(); ImGui.TableNextColumn();
-            if (ImGui.Selectable($"{catalog.Name(p.Id)}##{p.RecipeId}", false, ImGuiSelectableFlags.SpanAllColumns))
+            if (ImGui.Selectable($"{catalog.Name(p.Id)}##{p.RecipeId}", selected == p, ImGuiSelectableFlags.SpanAllColumns))
             { selected = p; batches = 1; Switch(2); }
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{p.Profession} {p.Level}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(p.Difficulty.ToString());
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Lower scores mean easier recipes. The score reflects level, stars, ingredient count, required books, specialist status and Expert difficulty.");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(r.Sale?.Estimate > 0 ? Gil(r.Sale.Estimate) : "–");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(Gil(r.Cost));
-            ImGui.TableNextColumn(); ImGui.TextColored(r.Profit > 0 ? Mint : Gold, Gil(r.Profit));
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(r.Sale?.Daily.ToString("N2") ?? "–");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(Age(r.Oldest));
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip($"{catalog.Name(p.Id)}  × {p.Yield}  ·  Difficulty {p.Difficulty}  ·  Oldest price: {Age(r.Oldest)}");
+            ImGui.TableNextColumn(); ImGui.TextColored(Soft, $"{p.Profession} {p.Level}");
+            ImGui.TableNextColumn(); Amount(p.Difficulty.ToString(), Gold);
+            ImGui.TableNextColumn(); Amount(r.Sale?.Estimate > 0 ? Gil(r.Sale.Estimate) : "-", Paper);
+            ImGui.TableNextColumn(); Amount(Gil(r.Cost), Soft);
+            ImGui.TableNextColumn(); Amount(Gil(r.Profit), r.Profit > 0 ? Mint : r.Profit < 0 ? Amber : Soft);
+            ImGui.TableNextColumn(); Amount(r.Sale?.Daily.ToString("N2") ?? "-", Paper);
+            ImGui.TableNextColumn(); Amount(Age(r.Oldest), r.Oldest < Market.Now - 86400000 ? Amber : Soft);
         }
         ImGui.EndTable();
     }
 }
-
-
-
-
