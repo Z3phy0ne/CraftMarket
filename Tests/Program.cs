@@ -35,3 +35,37 @@ Check(!ShoppingList.Missing(basket,new(){[2]=19}).Any(),"surplus inventory");
 Check(c.All.All(p=>p.Parts.All(x=>c.Names.ContainsKey(x.Id))),"no missing names");
 Check(c.Sources[c.Names.First(x=>x.Value=="Iron Ore").Key].Any(x=>x.Contains("Western Thanalan")),"gathering");
 Console.WriteLine($"All IDs {c.All.SelectMany(p=>p.Parts.Select(x=>x.Id).Prepend(p.Id)).Where(c.Tradable.Contains).Distinct().Count()}");
+
+// Two crafts share an intermediate, a raw material and a non-gatherable ingredient.
+var finalA = sample with { Id = 300, Parts = [new(100, 4), new(10, 4), new(11, 3)] };
+var finalB = sample with { Id = 301, Parts = [new(100, 3), new(10, 2)] };
+var middle = sample with { Id = 100, Yield = 3, Parts = [new(10, 2), new(11, 1)] };
+Dictionary<uint,List<Plan>> recipes = new(){[100]=[middle]};
+Dictionary<uint,int> stock = new(){[100]=1,[10]=5,[11]=2};
+var combined=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1},{finalB,1}},stock,recipes,id=>id==10);
+Check(combined.Targets.Single().Value==10 && combined.Other[11]==3,"shared intermediates, inventory and raw targets");
+Check(stock[100]==1 && stock[10]==5,"inventory is not mutated");
+var single=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,2}},stock,recipes,id=>id==10);
+Check(single.Targets[10]==14 && single.Other[11]==7,"craft count and rounded subrecipe yield");
+Dictionary<uint,int> received=[];
+int Put(string name,Dictionary<uint,int> materials,bool replace)
+{
+    if(name!="CM test" || !replace) throw new Exception("IPC replacement");
+    received=new(materials);
+    return received.Count;
+}
+Check(combined.Send("CM test",Put)==1 && combined.Send("CM test",Put)==1 && received[10]==10,"repeat export replaces targets");
+var enough=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1}},new Dictionary<uint,int>{{100,4},{10,4},{11,3}},recipes,id=>id==10);
+Check(enough.Send("test",(_,_,_)=>throw new Exception("unexpected export"))==0 && enough.Other.Count==0,"fully stocked skips IPC");
+var cycle=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1}},new Dictionary<uint,int>(),new Dictionary<uint,List<Plan>>{[100]=[middle with {Parts=[new(100,1)],Yield=1}]},id=>false);
+Check(cycle.Other[100]==4,"cycle guard");
+var wood=GatherPlan.Build(new Dictionary<Plan,int>{{loft,1}},new Dictionary<uint,int>(),c.Recipes,c.GatheringItems.Contains);
+Console.WriteLine("Wooden Loft: "+string.Join(", ",wood.Targets.Select(x=>$"{c.Name(x.Key)} x{x.Value}")));
+Console.WriteLine("Other: "+string.Join(", ",wood.Other.Select(x=>$"{c.Name(x.Key)} x{x.Value}")));
+Check(wood.Targets.Keys.Any(id=>c.Name(id)=="Rosewood Log") && wood.Targets.Keys.Any(id=>c.Name(id)=="Mythril Ore"),"Wooden Loft material tree");
+foreach (var p in c.All)
+{
+    var exported=GatherPlan.Build(new Dictionary<Plan,int>{{p,1}},new Dictionary<uint,int>(),c.Recipes,c.GatheringItems.Contains);
+    if(exported.Targets.Any(t=>t.Value<=0 || !c.GatheringItems.Contains(t.Key))) throw new Exception("Invalid target");
+}
+Console.WriteLine($"OK {c.All.Count} recipe trees");

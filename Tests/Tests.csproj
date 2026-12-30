@@ -7,7 +7,7 @@
     <Dev>$(APPDATA)\XIVLauncher\addon\Hooks\dev</Dev>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Catalog.cs;../Market.cs"/>
+    <Compile Include="../Catalog.cs;../Market.cs;../GatherPlan.cs"/>
     <Reference Include="Lumina" HintPath="$(Dev)\Lumina.dll" />
     <Reference Include="Lumina.Excel" HintPath="$(Dev)\Lumina.Excel.dll" />
   </ItemGroup>

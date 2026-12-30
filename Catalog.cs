@@ -20,6 +20,7 @@ sealed class Catalog
     public readonly Dictionary<uint, List<Plan>> Recipes = [];
     public readonly Dictionary<uint, HashSet<string>> Sources = [];
     public readonly HashSet<uint> Tradable = [];
+    public readonly HashSet<uint> GatheringItems = [];
     public readonly List<Plan> All = [];
     public string Name(uint id) => Names.GetValueOrDefault(id) ?? $"#{id}";
 
@@ -61,6 +62,8 @@ sealed class Catalog
         }
 
         var gather = data.GetSheet<GatheringItem>().ToDictionary(g => g.RowId, g => g.Item.RowId);
+        // GatheringItem covers mining and botany, including hidden nodes.
+        GatheringItems.UnionWith(gather.Values.Where(Names.ContainsKey));
         var points = new Dictionary<uint, string>();
         foreach (var p in data.GetSheet<GatheringPoint>(Lumina.Data.Language.English))
         {
@@ -118,5 +121,3 @@ static class ShoppingList
         }
     }
 }
-
-

@@ -50,6 +50,8 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         this.pi = pi; this.commands = commands; this.player = player; this.inventory = inventory;
         this.data = data; this.log = log;
+        gatherCheck = pi.GetIpcSubscriber<uint, bool>("GatherBuddyReborn.AutoGather.CanGather");
+        gatherWrite = pi.GetIpcSubscriber<string, Dictionary<uint, int>, bool, int>("GatherBuddyReborn.Crafting.AddMaterialsToList");
         var excel = data.Excel;
         loading = Task.Run(() => new Catalog(excel));
         foreach (var cmd in new[] { "/craftmarket", "/gils" })
@@ -145,7 +147,7 @@ public sealed partial class Plugin : IDalamudPlugin
         {
             if (scan != null) { scan.Cancel(); return; }
             character = player.ContentId;
-            basket.Clear(); nextSnapshot = 0;
+            basket.Clear(); gatherReport = null; nextSnapshot = 0;
             SetWorld(player.HomeWorld.RowId);
         }
         if (Environment.TickCount64 < nextSnapshot) return;

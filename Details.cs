@@ -74,8 +74,16 @@ public sealed partial class Plugin
         ImGui.InputInt("Crafts", ref batches);
         batches = Math.Clamp(batches, 1, 999);
         ImGui.SameLine();
-        if (Primary("Add to list")) basket[p] = Math.Min(999, basket.GetValueOrDefault(p) + batches);
-        ImGui.SameLine(); ImGui.TextUnformatted($"On list: {basket.GetValueOrDefault(p)}   ·   Estimated total profit: {Gil(result.Profit * batches)}");
+        if (Primary("Add to list"))
+        {
+            basket[p] = Math.Min(999, basket.GetValueOrDefault(p) + batches);
+            if (gatherReport?.Recipe == null) gatherReport = null;
+        }
+        ImGui.SameLine();
+        GatherButton(p);
+        ImGui.SameLine();
+        ImGui.TextUnformatted($"On list: {basket.GetValueOrDefault(p)}   ·   Profit: {Gil(result.Profit * batches)}");
+        GatherFeedback(p);
         ImGui.Separator();
         Section(FontAwesomeIcon.BoxOpen, "Materials", "Expand for sources and recipes. Each branch shows your full inventory.");
 
@@ -143,6 +151,9 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         ImGui.SameLine();
         bool copy = Primary("Copy missing items");
+        ImGui.SameLine();
+        GatherButton(null);
+        GatherFeedback(null);
         ImGui.Separator();
         if (ImGui.BeginChild("shopping", Vector2.Zero, true))
         {
@@ -151,7 +162,11 @@ public sealed partial class Plugin
             {
                 var p = pair.Key;
                 ImGui.PushID((int)p.RecipeId);
-                if (ImGui.SmallButton("Remove")) basket.Remove(p);
+                if (ImGui.SmallButton("Remove"))
+                {
+                    basket.Remove(p);
+                    gatherReport = null;
+                }
                 ImGui.SameLine();
                 if (ImGui.SmallButton("Details")) { selected = p; batches = pair.Value; Switch(2); }
                 ImGui.SameLine(); ImGui.TextUnformatted($"{pair.Value}× {p.Profession}  /  {catalog.Name(p.Id)}  ·  {p.Yield * pair.Value} units");

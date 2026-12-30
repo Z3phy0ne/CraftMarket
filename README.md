@@ -24,6 +24,18 @@ Open **`/craftmarket`** or **`/gils`**. The plugin starts on your home world. Se
 - **Recipe** shows per-unit sales, per-craft costs, and expandable ingredients. Look for gathering areas, vendors, subrecipes, and links to Garland Tools. Some sources and unlock conditions may be missing.
 - **Shopping list** combines direct ingredients and subtracts items in your four inventory bags and crystal inventory. Retainers and saddlebags are excluded. The list lasts for the current session.
 
+## Send materials to GatherBuddy Reborn
+
+Enable [GatherBuddy Reborn](https://github.com/FFXIV-CombatReborn/GatherBuddyReborn) with its crafting list IPC available. Craft & Market works without it, with the export button disabled.
+
+1. Choose a recipe and set **Crafts** to the number of synthesis runs. Click **Send to Auto-Gather**. For several recipes, add them to **Shopping list** and use the same button there.
+2. **View export** shows target inventory counts and any missing items to obtain separately.
+3. In GatherBuddy Reborn, find the **C&M -** list under Auto-Gather. New lists start disabled. Choose when to enable the list and start gathering yourself.
+
+Each recipe gets a separate list. Shopping list exports share one combined list. Sending again replaces the corresponding generated list, including any edits to it. An empty export leaves existing lists unchanged. Avoid enabling overlapping lists together.
+
+The exporter consumes owned intermediates once and expands missing ones using the lowest difficulty subrecipe, breaking ties by recipe ID. Extra output is reused. Only missing mining and botany items recognized by GatherBuddy are sent, including crystals. If you have 5 of 12 ore, the target is 12 so GatherBuddy can collect the remaining 7. Check GatherBuddy's own retainer settings if counts differ. Fish, drops and other unsupported materials stay in the separate breakdown.
+
 ## Reading estimates
 
 Profit is estimated revenue for one craft after a configurable selling fee (5% by default), minus the market value of all direct ingredients, including crystals and materials you own. The unit price uses average sales capped at the lowest listing when available. Missing sales history or ingredient prices leave profit unknown.
@@ -42,4 +54,3 @@ dotnet run --project Tests -- "C:\path\to\game\sqpack"
 ```
 
 Add `--live` after the path to exercise the Universalis integration. The packaged plugin is written to `bin/Release/CraftMarket/latest.zip`.
-
