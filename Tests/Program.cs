@@ -47,22 +47,35 @@ Check(combined.Targets.Single().Value==10 && combined.Other[11]==3,"shared inter
 Check(stock[100]==1 && stock[10]==5,"inventory is not mutated");
 var single=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,2}},stock,recipes,id=>id==10);
 Check(single.Targets[10]==14 && single.Other[11]==7,"craft count and rounded subrecipe yield");
-Dictionary<uint,int> received=[];
-int Put(string name,Dictionary<uint,int> materials,bool replace)
+void CheckClipboard(GatherPlan plan, string name)
 {
-    if(name!="CM test" || !replace) throw new Exception("IPC replacement");
-    received=new(materials);
-    return received.Count;
+    var text = plan.ToClipboardText(name) ?? throw new Exception("No clipboard data");
+    using var buffer = new MemoryStream(Convert.FromBase64String(text));
+    using var gzip = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionMode.Decompress);
+    Check(gzip.ReadByte() == 6, "Auto-Gather format version");
+    using var json = System.Text.Json.JsonDocument.Parse(gzip);
+    var root = json.RootElement;
+    var ids = root.GetProperty("ItemIds").EnumerateArray().Select(i => i.GetUInt32()).ToArray();
+    Check(ids.SequenceEqual(plan.Targets.Keys) && ids.All(id =>
+        root.GetProperty("Quantities").GetProperty(id.ToString()).GetInt32() == plan.Targets[id] &&
+        root.GetProperty("EnabledItems").GetProperty(id.ToString()).GetBoolean()), "clipboard IDs and targets");
+    Check(root.GetProperty("Name").GetString() == name && !root.GetProperty("Enabled").GetBoolean()
+        && root.GetProperty("PrefferedLocations").ValueKind == System.Text.Json.JsonValueKind.Object,
+        "clipboard metadata");
 }
-Check(combined.Send("CM test",Put)==1 && combined.Send("CM test",Put)==1 && received[10]==10,"repeat export replaces targets");
+CheckClipboard(combined, "C&M - Shopping list");
 var enough=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1}},new Dictionary<uint,int>{{100,4},{10,4},{11,3}},recipes,id=>id==10);
-Check(enough.Send("test",(_,_,_)=>throw new Exception("unexpected export"))==0 && enough.Other.Count==0,"fully stocked skips IPC");
+Check(enough.ToClipboardText("test")==null && enough.Other.Count==0,"fully stocked skips clipboard");
 var cycle=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1}},new Dictionary<uint,int>(),new Dictionary<uint,List<Plan>>{[100]=[middle with {Parts=[new(100,1)],Yield=1}]},id=>false);
 Check(cycle.Other[100]==4,"cycle guard");
 var wood=GatherPlan.Build(new Dictionary<Plan,int>{{loft,1}},new Dictionary<uint,int>(),c.Recipes,c.GatheringItems.Contains);
 Console.WriteLine("Wooden Loft: "+string.Join(", ",wood.Targets.Select(x=>$"{c.Name(x.Key)} x{x.Value}")));
 Console.WriteLine("Other: "+string.Join(", ",wood.Other.Select(x=>$"{c.Name(x.Key)} x{x.Value}")));
 Check(wood.Targets.Keys.Any(id=>c.Name(id)=="Rosewood Log") && wood.Targets.Keys.Any(id=>c.Name(id)=="Mythril Ore"),"Wooden Loft material tree");
+CheckClipboard(wood,"C&M - Wooden Loft");
+var samplePath = Array.IndexOf(args, "--export-sample");
+if (samplePath >= 0)
+    File.WriteAllText(args[samplePath+1],wood.ToClipboardText("C&M - Wooden Loft"));
 foreach (var p in c.All)
 {
     var exported=GatherPlan.Build(new Dictionary<Plan,int>{{p,1}},new Dictionary<uint,int>(),c.Recipes,c.GatheringItems.Contains);

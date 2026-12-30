@@ -1,33 +1,25 @@
 using Dalamud.Bindings.ImGui;
-using Dalamud.Plugin.Ipc;
 using System.Numerics;
 
 namespace CraftMarket;
 
 public sealed partial class Plugin
 {
-    readonly ICallGateSubscriber<uint, bool> gatherCheck;
-    readonly ICallGateSubscriber<string, Dictionary<uint, int>, bool, int> gatherWrite;
     sealed record ExportReport(Plan? Recipe, int Count, string Name, string Message, bool Success, GatherPlan? Materials);
     ExportReport? gatherReport;
 
     void GatherButton(Plan? recipe)
     {
-        bool ready = gatherCheck.HasFunction && gatherWrite.HasFunction;
-        ImGui.BeginDisabled(!ready);
-        bool clicked = ImGui.Button("Send to Auto-Gather");
-        ImGui.EndDisabled();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        bool clicked = ImGui.Button("Copy Auto-Gather list");
+        if (ImGui.IsItemHovered())
         {
             ImGui.BeginTooltip();
             ImGui.PushTextWrapPos(30 * U);
-            ImGui.TextUnformatted(ready
-                ? "Create or replace this Craft & Market list in GatherBuddy Reborn. Includes missing mining and botany materials for subrecipes. Does not start gathering."
-                : "Enable or update GatherBuddy Reborn to use Auto-Gather lists.");
+            ImGui.TextUnformatted("Copy mining and botany targets, including subrecipes. In GatherBuddy Reborn, open Auto-Gather and choose Import from clipboard.");
             ImGui.PopTextWrapPos();
             ImGui.EndTooltip();
         }
-        if (!clicked || !ready) return;
+        if (!clicked) return;
         var count = recipe == null ? 0 : batches;
         var name = recipe == null ? "C&M - Shopping list" : $"C&M - {catalog.Name(recipe.Id)} ({recipe.Profession} #{recipe.RecipeId})";
         name = name.Replace('/', '-').Replace('\\', '-');
@@ -43,20 +35,20 @@ public sealed partial class Plugin
             nextSnapshot = 0;
             Snapshot();
             var crafts = recipe == null ? basket : new Dictionary<Plan, int> { { recipe, count } };
-            var materials = GatherPlan.Build(crafts, owned, catalog.Recipes,
-                id => catalog.GatheringItems.Contains(id) && gatherCheck.InvokeFunc(id));
-            if (materials.Targets.Count == 0)
+            var materials = GatherPlan.Build(crafts, owned, catalog.Recipes, catalog.GatheringItems.Contains);
+            var text = materials.ToClipboardText(name);
+            if (text == null)
             {
-                Report("No missing MIN or BTN items. Existing lists unchanged.", false, materials);
+                Report("No missing MIN or BTN items. Clipboard unchanged.", false, materials);
                 return;
             }
-            var accepted = materials.Send(name, (n, items, replace) => gatherWrite.InvokeFunc(n, items, replace));
-            if (accepted == 0)
-                Report("GatherBuddy rejected the list. Check for a name conflict.", false, materials);
-            else if (accepted != materials.Targets.Count)
-                Report($"GatherBuddy returned {accepted} entries for {materials.Targets.Count} targets. Check the list.", false, materials);
-            else
-                Report($"Auto-Gather list saved · {accepted} targets · {materials.Other.Count} to obtain separately", true, materials);
+            ImGui.SetClipboardText(text);
+            if (ImGui.GetClipboardText() != text)
+            {
+                Report("Could not verify the clipboard. Try copying again.");
+                return;
+            }
+            Report($"Copied {materials.Targets.Count} targets · {materials.Other.Count} to obtain separately · Auto-Gather > Import from clipboard", true, materials);
         }
         catch (OverflowException)
         {
@@ -65,7 +57,7 @@ public sealed partial class Plugin
         catch (Exception ex)
         {
             log.Error(ex, "Could not export materials to GatherBuddy Reborn");
-            Report("Could not confirm the export. Check GatherBuddy Reborn and try again.");
+            Report("Could not copy the Auto-Gather list. Try again.");
         }
     }
 
@@ -88,7 +80,7 @@ public sealed partial class Plugin
         if (materials.Other.Count > 0)
         {
             ImGui.Separator();
-            ImGui.TextColored(Amber, "Not sent · obtain separately");
+            ImGui.TextColored(Amber, "Not copied · obtain separately");
             foreach (var (id, missing) in materials.Other.OrderBy(x => catalog.Name(x.Key)))
                 ImGui.TextUnformatted($"{missing:N0}× {catalog.Name(id)}");
         }
