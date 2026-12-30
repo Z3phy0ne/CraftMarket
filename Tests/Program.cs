@@ -1,6 +1,10 @@
 using CraftMarket;
 using var game = new Lumina.GameData(args[0]);
-var c = new Catalog(game.Excel);
+var c = new Catalog(game.Excel,game);
+Console.WriteLine($"NPC items {c.Vendors.Offers.Count} eligible {c.Vendors.Prices.Count}, mapped {c.Vendors.Offers.Count(x=>x.Value.Any(v=>v.Place!=null))}");
+var ore=c.Names.First(x=>x.Value=="Iron Ore").Key;
+var soem=c.Vendors.Offers[ore].First(v=>v.Name=="Soemrwyb");
+Check(soem.Place?.Territory==128 && c.Vendors.Prices[ore]==18, "Iron Ore vendor and map");
 Console.WriteLine($"{c.All.Count} plans, {c.Recipes.Count} items, {c.Worlds.Count} worlds");
 foreach (var id in c.Names.Where(k=>k.Value is "Maple Log" or "Iron Ore" or "Wooden Loft" or "Fire Shard").Select(k=>k.Key))
 {
@@ -14,10 +18,11 @@ Check(c.All.Count>8000 && loft.Parts.Length==5 && c.Tradable.Contains(2),"catalo
 var sample = loft with {Yield=3,Parts=[new(2,5)]};
 var empty=new Sale(0,0,0,0,0);
 Dictionary<uint,Quote> prices = new() { [sample.Id]=new(new(200,100,2,100,1),empty,10,10) };
-Check(Result.Calculate(sample,prices,false,5).Profit==null,"missing price");
+Sourcing PricesOnly(Dictionary<uint,Quote> boardPrices)=>new(boardPrices,new Dictionary<uint,uint>(),new Dictionary<uint,List<Plan>>(),new HashSet<uint>(),false,false);
+Check(Result.Calculate(sample,prices,false,5,PricesOnly(prices)).Profit==null,"missing price");
 prices[2]=new(new(12,0,0,0,0),new(10,0,0,0,0),8,10);
-Check(Result.Calculate(sample,prices,false,5) is {Profit:235,Cost:50,Oldest:8},"tax, batch, HQ ingredients, capped sale");
-Check(Result.Calculate(sample,prices,true,5).Profit==null,"HQ isolated");
+Check(Result.Calculate(sample,prices,false,5,PricesOnly(prices)) is {Profit:235,Cost:50,Oldest:8},"tax, batch, HQ ingredients, capped sale");
+Check(Result.Calculate(sample,prices,true,5,PricesOnly(prices)).Profit==null,"HQ isolated");
 Console.WriteLine($"Unique results {c.All.Select(p=>p.Id).Distinct().Count()}");
 if(args.Contains("--live"))
 {
@@ -27,25 +32,27 @@ if(args.Contains("--live"))
     await market.Scan(42,ids,path,[],(batch,n)=>Console.WriteLine($"{n} / {ids.Length}, {batch.Count} results"),default);
     var live=Market.Load(path);
     Check(live.Count>100 && live.ContainsKey(loft.Id),"Universalis + cache");
-    Console.WriteLine(Result.Calculate(loft,live,false,5));
+    Console.WriteLine(Result.Calculate(loft,live,false,5,new Sourcing(live,c.Vendors.Prices,c.Recipes,c.GatheringItems,true,true)));
 }
 var basket=new Dictionary<Plan,int> { [sample]=2,[sample with {RecipeId=42}]=1 };
-Check(ShoppingList.Missing(basket,new(){[2]=11}).Single()==new Part(2,4),"materials shared across crafts");
-Check(!ShoppingList.Missing(basket,new(){[2]=19}).Any(),"surplus inventory");
+var plain=PricesOnly(prices);
+Check(plain.Prepare(basket,new Dictionary<uint,int>{{2,11}}).Lines.Single().Value==4,"materials shared across crafts");
+Check(plain.Prepare(basket,new Dictionary<uint,int>{{2,19}}).Lines.Count==0,"surplus inventory");
 Check(c.All.All(p=>p.Parts.All(x=>c.Names.ContainsKey(x.Id))),"no missing names");
 Check(c.Sources[c.Names.First(x=>x.Value=="Iron Ore").Key].Any(x=>x.Contains("Western Thanalan")),"gathering");
 Console.WriteLine($"All IDs {c.All.SelectMany(p=>p.Parts.Select(x=>x.Id).Prepend(p.Id)).Where(c.Tradable.Contains).Distinct().Count()}");
 
 // Two crafts share an intermediate, a raw material and a non-gatherable ingredient.
 var finalA = sample with { Id = 300, Parts = [new(100, 4), new(10, 4), new(11, 3)] };
-var finalB = sample with { Id = 301, Parts = [new(100, 3), new(10, 2)] };
-var middle = sample with { Id = 100, Yield = 3, Parts = [new(10, 2), new(11, 1)] };
+var finalB = sample with { RecipeId=102, Id = 301, Parts = [new(100, 3), new(10, 2)] };
+var middle = sample with { RecipeId=101, Id = 100, Yield = 3, Parts = [new(10, 2), new(11, 1)] };
 Dictionary<uint,List<Plan>> recipes = new(){[100]=[middle]};
 Dictionary<uint,int> stock = new(){[100]=1,[10]=5,[11]=2};
-var combined=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1},{finalB,1}},stock,recipes,id=>id==10);
+var bare=new Sourcing(new Dictionary<uint,Quote>(),new Dictionary<uint,uint>(),recipes,new HashSet<uint>{10},true,true);
+var combined=bare.Prepare(new Dictionary<Plan,int>{{finalA,1},{finalB,1}},stock).Export(stock);
 Check(combined.Targets.Single().Value==10 && combined.Other[11]==3,"shared intermediates, inventory and raw targets");
 Check(stock[100]==1 && stock[10]==5,"inventory is not mutated");
-var single=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,2}},stock,recipes,id=>id==10);
+var single=bare.Prepare(new Dictionary<Plan,int>{{finalA,2}},stock).Export(stock);
 Check(single.Targets[10]==14 && single.Other[11]==7,"craft count and rounded subrecipe yield");
 void CheckClipboard(GatherPlan plan, string name)
 {
@@ -64,11 +71,15 @@ void CheckClipboard(GatherPlan plan, string name)
         "clipboard metadata");
 }
 CheckClipboard(combined, "C&M - Shopping list");
-var enough=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1}},new Dictionary<uint,int>{{100,4},{10,4},{11,3}},recipes,id=>id==10);
+Dictionary<uint,int> ample = new(){{100,4},{10,4},{11,3}};
+var enough=bare.Prepare(new Dictionary<Plan,int>{{finalA,1}},ample).Export(ample);
 Check(enough.ToClipboardText("test")==null && enough.Other.Count==0,"fully stocked skips clipboard");
-var cycle=GatherPlan.Build(new Dictionary<Plan,int>{{finalA,1}},new Dictionary<uint,int>(),new Dictionary<uint,List<Plan>>{[100]=[middle with {Parts=[new(100,1)],Yield=1}]},id=>false);
+var cyclic=new Sourcing(new Dictionary<uint,Quote>(),new Dictionary<uint,uint>(),new Dictionary<uint,List<Plan>>{[100]=[middle with {Parts=[new(100,1)],Yield=1}]},new HashSet<uint>(),true,true);
+Dictionary<uint,int> none = [];
+var cycle=cyclic.Prepare(new Dictionary<Plan,int>{{finalA,1}},none).Export(none);
 Check(cycle.Other[100]==4,"cycle guard");
-var wood=GatherPlan.Build(new Dictionary<Plan,int>{{loft,1}},new Dictionary<uint,int>(),c.Recipes,c.GatheringItems.Contains);
+var npcOnly=new Sourcing(new Dictionary<uint,Quote>(),c.Vendors.Prices,c.Recipes,c.GatheringItems,true,true);
+var wood=npcOnly.Prepare(new Dictionary<Plan,int>{{loft,1}},none).Export(none);
 Console.WriteLine("Wooden Loft: "+string.Join(", ",wood.Targets.Select(x=>$"{c.Name(x.Key)} x{x.Value}")));
 Console.WriteLine("Other: "+string.Join(", ",wood.Other.Select(x=>$"{c.Name(x.Key)} x{x.Value}")));
 Check(wood.Targets.Keys.Any(id=>c.Name(id)=="Rosewood Log") && wood.Targets.Keys.Any(id=>c.Name(id)=="Mythril Ore"),"Wooden Loft material tree");
@@ -78,7 +89,28 @@ if (samplePath >= 0)
     File.WriteAllText(args[samplePath+1],wood.ToClipboardText("C&M - Wooden Loft"));
 foreach (var p in c.All)
 {
-    var exported=GatherPlan.Build(new Dictionary<Plan,int>{{p,1}},new Dictionary<uint,int>(),c.Recipes,c.GatheringItems.Contains);
+    var exported=npcOnly.Prepare(new Dictionary<Plan,int>{{p,1}},none).Export(none);
     if(exported.Targets.Any(t=>t.Value<=0 || !c.GatheringItems.Contains(t.Key))) throw new Exception("Invalid target");
 }
 Console.WriteLine($"OK {c.All.Count} recipe trees");
+Dictionary<uint,uint> shops = new(){[10]=18,[11]=4,[100]=68};
+Dictionary<uint,Quote> board = new(){[10]=new(new(150,0,0,0,0),empty,4,0),[100]=new(new(500,0,0,0,0),empty,6,0)};
+var strategy=new Sourcing(board,shops,recipes,new HashSet<uint>{10},true,true);
+Check(strategy.Best(10,3) is { Route:Route.Vendor, Cost:54 },"NPC undercuts market");
+Check(strategy.Best(100,2) is { Route:Route.Craft, Cost:40 },"make from cheaper NPC ingredients");
+var needs=strategy.Prepare(new Dictionary<Plan,int>{{finalA,1}},stock);
+Check(needs.Cash==26 && needs.Lines[(Route.Vendor,10)]==1 && needs.Lines[(Route.Vendor,11)]==2 && needs.Export(stock).Targets.Count==0,"no vendor inputs exported");
+var sales = new Dictionary<uint,Quote>{{finalA.Id,new(new(150,120,1,1,1),empty,8,0)}};
+Check(Result.Calculate(finalA,sales,false,5,strategy) is {Cost:164,Profit:178,Oldest:8},"NPC and subcrafts in profit and freshness");
+Check(Sourcing.Dependencies([finalA with {Parts=[new(100,1)]}],recipes).Contains(10u),"price scan includes nested materials");
+var alt=new Sourcing(board,shops,recipes,new HashSet<uint>{10},false,true);
+Check(alt.Best(10,3) is {Route:Route.Gather,Cost:450},"gather at replacement cost");
+Check(alt.Best(100,1) is {Route:Route.Market,Cost:500},"unknown recipe cost does not beat market");
+var cheap=new Sourcing(new Dictionary<uint,Quote>{[10]=new(new(2,0,0,0,0),empty,6,0)},shops,recipes,new HashSet<uint>{10},true,false);
+Check(cheap.Best(10,3) is {Route:Route.Market,Cost:6},"market undercuts NPC");
+var real=new Sourcing(prices,c.Vendors.Prices,c.Recipes,c.GatheringItems,true,true);
+var clock=System.Diagnostics.Stopwatch.StartNew();
+foreach(var plan in c.All) real.Make(plan);
+Console.WriteLine($"all priced in {clock.ElapsedMilliseconds}ms");
+var order=real.Prepare(new Dictionary<Plan,int>{{loft,1}},new Dictionary<uint,int>());
+Console.WriteLine(string.Join(", ",order.Lines.Select(x=>$"{x.Key.Route} {c.Name(x.Key.Id)} ×{x.Value}")));

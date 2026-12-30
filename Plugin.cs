@@ -18,6 +18,10 @@ public sealed partial class Plugin : IDalamudPlugin
     readonly IPlayerState player;
     readonly IGameInventory inventory;
     readonly IDataManager data;
+    readonly IGameGui gameGui;
+    bool useVendors = true, gatherMaterials = true;
+    Sourcing? sourcing;
+    Sourcing Costs => sourcing ??= new(prices, catalog.Vendors.Prices, catalog.Recipes, catalog.GatheringItems, useVendors, gatherMaterials);
     readonly IPluginLog log;
     readonly Market market = new();
     readonly Task<Catalog> loading;
@@ -46,12 +50,13 @@ public sealed partial class Plugin : IDalamudPlugin
         GameInventoryType.Inventory3,GameInventoryType.Inventory4,GameInventoryType.Crystals];
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IPlayerState player,
-        IGameInventory inventory, IDataManager data, IPluginLog log)
+        IGameInventory inventory, IDataManager data, IPluginLog log, IGameGui gameGui)
     {
         this.pi = pi; this.commands = commands; this.player = player; this.inventory = inventory;
         this.data = data; this.log = log;
-        var excel = data.Excel;
-        loading = Task.Run(() => new Catalog(excel));
+        this.gameGui = gameGui;
+        var game = data.GameData;
+        loading = Task.Run(() => new Catalog(game.Excel, game));
         foreach (var cmd in new[] { "/craftmarket", "/gils" })
             commands.AddHandler(cmd, new CommandInfo((_, _) => visible = !visible) { HelpMessage = "Toggle Craft & Market." });
         pi.UiBuilder.Draw += Draw;
@@ -74,6 +79,7 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         world = id;
         prices = [];
+        sourcing = null;
         dirty = true;
         status = "Loading cached prices…";
         var file = CachePath(id);
@@ -83,7 +89,7 @@ public sealed partial class Plugin : IDalamudPlugin
             try
             {
                 var saved = Market.Load(file);
-                updates.Enqueue(() => { prices = saved; status = saved.Count == 0 ? "Scan the market or open the catalog." : $"Loaded {saved.Count:N0} cached prices."; });
+                updates.Enqueue(() => { prices = saved; sourcing = null; status = saved.Count == 0 ? "Scan the market or open the catalog." : $"Loaded {saved.Count:N0} cached prices."; });
             }
             catch (Exception e) { updates.Enqueue(() => status = "Could not load cached prices: " + e.Message); }
             finally { updates.Enqueue(Finish); }
@@ -102,7 +108,7 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         if (scan != null || world == 0) return;
         var now = Market.Now;
-        var ids = plans.SelectMany(p => p.Parts.Select(x => x.Id).Prepend(p.Id))
+        var ids = Sourcing.Dependencies(plans, catalog.Recipes)
             .Where(catalog.Tradable.Contains).Distinct()
             .Where(i => force || !prices.TryGetValue(i, out var q) || now - q.Checked > 900000).ToArray();
         if (ids.Length == 0) { status = "Nothing to scan. Prices fetched in the last 15 minutes are cached."; return; }
@@ -124,6 +130,7 @@ public sealed partial class Plugin : IDalamudPlugin
                     {
                         for (int i = Math.Max(0, ((n - 1) / 80) * 80); i < n; i++) prices.Remove(ids[i]);
                         foreach (var pair in result) prices[pair.Key] = pair.Value;
+                        sourcing = null;
                         progress = (float)n / ids.Length;
                         status = $"Universalis   {n:N0} / {ids.Length:N0}";
                         dirty = true;
@@ -191,6 +198,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if (!player.IsLoaded) { ImGui.TextUnformatted("Log in to use Craft & Market."); return; }
         Snapshot();
         Header();
+        SourcingBar();
         ImGui.Separator();
         if (tab <= 1) ListView();
         else if (tab == 2) Detail();
@@ -213,7 +221,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     void Rebuild()
     {
-        var query = Matching().Select(p => Result.Calculate(p, prices, hq, fee));
+        var query = Matching().Select(p => Result.Calculate(p, prices, hq, fee, Costs));
         if (tab == 0) query = query.Where(r => r.Profit >= minimum && r.Sale?.Daily >= demand &&
             (budget == 0 || r.Cost <= budget) && (!fresh || r.Oldest >= Market.Now - 86400000));
         var ordered = sort switch

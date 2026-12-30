@@ -1,5 +1,4 @@
 using Dalamud.Bindings.ImGui;
-using System.Text;
 using System.Numerics;
 using Dalamud.Interface;
 
@@ -30,7 +29,7 @@ public sealed partial class Plugin
             if (ImGui.Button("Browse catalog")) Switch(1);
             return;
         }
-        var result = Result.Calculate(p, prices, hq, fee);
+        var result = Result.Calculate(p, prices, hq, fee, Costs);
         if (ImGui.Button("< Back")) Switch(previousList);
         ImGui.SameLine();
         Section(FontAwesomeIcon.Hammer, catalog.Name(p.Id), $"× {p.Yield}  ·  {(hq ? "HQ" : "NQ")}");
@@ -65,7 +64,7 @@ public sealed partial class Plugin
         if (ImGui.BeginPopup("estimates"))
         {
             ImGui.PushTextWrapPos(30 * U);
-            ImGui.TextUnformatted("The average sale price is capped at the lowest listing. Costs include the market value of materials you own. HQ estimates assume a successful HQ craft.");
+            ImGui.TextUnformatted("The average sale price is capped at the lowest listing. Costs compare regular vendor prices, the market and subcrafts. Owned and gathered inputs retain their replacement value. HQ estimates assume a successful HQ craft.");
             ImGui.PopTextWrapPos();
             ImGui.EndPopup();
         }
@@ -82,10 +81,11 @@ public sealed partial class Plugin
         ImGui.SameLine();
         GatherButton(p);
         ImGui.SameLine();
-        ImGui.TextUnformatted($"On list: {basket.GetValueOrDefault(p)}   ·   Profit: {Gil(result.Profit * batches)}");
+        var batchProfit = s?.Estimate > 0 ? s.Estimate * p.Yield * batches * (100 - fee) / 100 - Costs.Make(p, batches).Cost : null;
+        ImGui.TextUnformatted($"On list: {basket.GetValueOrDefault(p)}   ·   Batch profit: {Gil(batchProfit)}");
         GatherFeedback(p);
         ImGui.Separator();
-        Section(FontAwesomeIcon.BoxOpen, "Materials", "Expand for sources and recipes. Each branch shows your full inventory.");
+        Section(FontAwesomeIcon.BoxOpen, "Materials", "Expand to compare prices and locate vendors. Shopping list deducts inventory.");
 
         if (ImGui.BeginChild("parts", Vector2.Zero, true))
             Ingredients(p, batches, new HashSet<uint> { p.Id });
@@ -102,17 +102,25 @@ public sealed partial class Plugin
             var id = part.Id;
             var have = owned.GetValueOrDefault(id);
             var q = prices.GetValueOrDefault(id);
-            var price = q?.Buy > 0 ? $"{Gil(q.Buy)} gil each · {Age(q.Uploaded)}" : "no price";
+            var choice = Costs.Best(id, checked((int)need));
+            var price = choice.Cost.HasValue ? $"{SourceName(choice.Route)}  ·  {Gil(choice.Cost)} gil total" : $"{SourceName(choice.Route)}  ·  unpriced";
             ImGui.PushStyleColor(ImGuiCol.Text, have >= need ? Mint : Paper);
             bool expanded = ImGui.TreeNodeEx($"{catalog.Name(id)}  × {need}    ·    Owned: {have}    ·    {price}###part", ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.FramePadding);
             ImGui.PopStyleColor();
             if (expanded)
             {
+                ImGui.TextColored(Soft, q?.Buy > 0 ? $"Market Board: {Gil(q.Buy)} gil each · {Age(q.Uploaded)}" : "No market listing");
+                if (catalog.Vendors.Offers.TryGetValue(id, out var vendors) && vendors.Count > 0)
+                {
+                    ImGui.SameLine();
+                    ImGui.TextColored(Gold, $"NPC: {vendors[0].Price:N0} gil each");
+                    ImGui.SameLine();
+                    VendorsFor(id);
+                }
                 if (ImGui.SmallButton("Copy")) ImGui.SetClipboardText(catalog.Name(id));
                 ImGui.SameLine();
                 if (ImGui.SmallButton("Copy Garland Tools link"))
                     ImGui.SetClipboardText($"https://www.garlandtools.org/db/#item/{id}");
-                if (catalog.Tradable.Contains(id)) ImGui.TextUnformatted("Market Board");
                 if (catalog.Sources.TryGetValue(id, out var sources))
                     foreach (var line in sources) ImGui.TextWrapped(line);
                 if (catalog.Recipes.TryGetValue(id, out var recipes) && path.Count < 10 && path.Add(id))
@@ -120,8 +128,8 @@ public sealed partial class Plugin
                     foreach (var sub in recipes)
                     {
                         var times = (need + sub.Yield - 1) / sub.Yield;
-                        var cost = Result.Calculate(sub, prices, false, fee).Cost;
-                        if (ImGui.TreeNode($"{sub.Profession} Lv. {sub.Level} · {times} crafts × {sub.Yield} units · cost {Gil(cost * times)}##{sub.RecipeId}"))
+                        var cost = Costs.Make(sub, checked((int)times)).Cost;
+                        if (ImGui.TreeNode($"{sub.Profession} Lv. {sub.Level} · {times} crafts × {sub.Yield} units · cost {Gil(cost)}##{sub.RecipeId}"))
                         {
                             if (sub.Book.Length > 0) ImGui.TextUnformatted(sub.Book);
                             Ingredients(sub, times, path);
@@ -173,24 +181,7 @@ public sealed partial class Plugin
                 ImGui.PopID();
             }
             ImGui.Separator();
-            Section(FontAwesomeIcon.ShoppingBasket, "Still needed", "Inventory deducted");
-            long? total = 0;
-            var text = new StringBuilder();
-            foreach (var part in ShoppingList.Missing(basket, owned).OrderBy(x => catalog.Name(x.Id)))
-            {
-                var price = prices.GetValueOrDefault(part.Id)?.Buy;
-                long? cost = price > 0 ? price * part.Count : null;
-                total += cost;
-                var line = $"{part.Count}× {catalog.Name(part.Id)}";
-                text.AppendLine(line);
-                ImGui.TextUnformatted(line);
-                ImGui.SameLine();
-                Amount(cost.HasValue ? $"{Gil(cost)} gil" : "Unknown price", Gold);
-            }
-            if (copy) ImGui.SetClipboardText(text.ToString());
-            Rule();
-            if (text.Length == 0) ImGui.TextColored(Mint, "You already have all the ingredients.");
-            ImGui.TextColored(total == null ? Amber : Mint, total == null ? "Some prices are missing. Total unavailable." : $"Remaining cost: {Gil(total)} gil");
+            SupplyRows(Costs.Prepare(basket, owned), copy);
         }
         ImGui.EndChild();
     }

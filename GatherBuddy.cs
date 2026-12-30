@@ -15,7 +15,7 @@ public sealed partial class Plugin
         {
             ImGui.BeginTooltip();
             ImGui.PushTextWrapPos(30 * U);
-            ImGui.TextUnformatted("Copy mining and botany targets, including subrecipes. In GatherBuddy Reborn, open Auto-Gather and choose Import from clipboard.");
+            ImGui.TextUnformatted("Copy only rows assigned to Gathering, including subrecipes. In GatherBuddy Reborn, open Auto-Gather and choose Import from clipboard.");
             ImGui.PopTextWrapPos();
             ImGui.EndTooltip();
         }
@@ -35,11 +35,11 @@ public sealed partial class Plugin
             nextSnapshot = 0;
             Snapshot();
             var crafts = recipe == null ? basket : new Dictionary<Plan, int> { { recipe, count } };
-            var materials = GatherPlan.Build(crafts, owned, catalog.Recipes, catalog.GatheringItems.Contains);
+            var materials = Costs.Prepare(crafts, owned).Export(owned);
             var text = materials.ToClipboardText(name);
             if (text == null)
             {
-                Report("No missing MIN or BTN items. Clipboard unchanged.", false, materials);
+                Report("No gathering rows. Check sourcing options. Clipboard unchanged.", false, materials);
                 return;
             }
             ImGui.SetClipboardText(text);

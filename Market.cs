@@ -16,19 +16,13 @@ record Quote(Sale Nq, Sale Hq, long Uploaded, long Checked)
 }
 record Result(Plan Plan, Sale? Sale, long? Cost, long? Profit, long Oldest)
 {
-    public static Result Calculate(Plan plan, Dictionary<uint, Quote> prices, bool hq, int fee)
+    public static Result Calculate(Plan plan, Dictionary<uint, Quote> prices, bool hq, int fee, Sourcing sourcing)
     {
         var item = prices.GetValueOrDefault(plan.Id);
         var sale = hq ? item?.Hq : item?.Nq;
-        long age = item?.Uploaded ?? 0;
-        long? cost = 0;
-        foreach (var part in plan.Parts)
-        {
-            var q = prices.GetValueOrDefault(part.Id);
-            if (q is null || q.Buy == 0) { cost = null; age = 0; break; }
-            cost += q.Buy * part.Count;
-            age = Math.Min(age, q.Uploaded);
-        }
+        var choice = sourcing.Make(plan);
+        var age = Math.Min(item?.Uploaded ?? 0, choice.Oldest);
+        var cost = choice.Cost;
         long? profit = sale?.Estimate > 0 ? sale.Estimate * plan.Yield * (100 - fee) / 100 - cost : null;
         return new(plan, sale, cost, profit, age);
     }

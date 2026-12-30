@@ -31,7 +31,9 @@ sealed class Catalog
         set.Add(info);
     }
 
-    public Catalog(ExcelModule data)
+    public readonly VendorIndex Vendors;
+
+    public Catalog(ExcelModule data, Lumina.GameData? game = null)
     {
         foreach (var w in data.GetSheet<World>())
             if (w.IsPublic) Worlds[w.RowId] = w.Name.ExtractText();
@@ -83,41 +85,6 @@ sealed class Catalog
         foreach (var f in data.GetSheet<FishParameter>(Lumina.Data.Language.English))
             if (f.FishingSpot.RowId != 0)
                 Source(f.Item.RowId, "FSH · " + f.FishingSpot.Value.PlaceName.Value.Name.ExtractText());
-        var shops = data.GetSubrowSheet<GilShopItem>();
-        var vendors = new Dictionary<uint, HashSet<string>>();
-        foreach (var group in shops)
-            foreach (var entry in group) vendors.TryAdd(entry.RowId, []);
-        var residents = data.GetSheet<ENpcResident>(Lumina.Data.Language.English);
-        foreach (var npc in data.GetSheet<ENpcBase>())
-            foreach (var shop in npc.ENpcData)
-                if (shop.RowId != 0 && vendors.TryGetValue(shop.RowId, out var names)
-                    && residents.TryGetRow(npc.RowId, out var resident))
-                {
-                    var name = resident.Singular.ExtractText();
-                    if (name.Length > 0) names.Add(name);
-                }
-        foreach (var group in shops)
-            foreach (var g in group)
-                if (g.Item.RowId > 0 && !g.IsHQ)
-                {
-                    Source(g.Item.RowId, $"NPC · {g.Item.Value.PriceMid:N0} gil (requirements may apply)");
-                    foreach (var name in vendors[g.RowId]) Source(g.Item.RowId, "NPC · " + name);
-                }
-    }
-}
-
-static class ShoppingList
-{
-    public static IEnumerable<Part> Missing(Dictionary<Plan, int> basket, Dictionary<uint, int> owned)
-    {
-        var totals = new Dictionary<uint, int>();
-        foreach (var pair in basket)
-            foreach (var part in pair.Key.Parts)
-                totals[part.Id] = totals.GetValueOrDefault(part.Id) + pair.Value * part.Count;
-        foreach (var pair in totals)
-        {
-            int need = pair.Value - owned.GetValueOrDefault(pair.Key);
-            if (need > 0) yield return new(pair.Key, need);
-        }
+        Vendors = new VendorIndex(data, game);
     }
 }
