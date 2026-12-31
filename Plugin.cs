@@ -21,7 +21,7 @@ public sealed partial class Plugin : IDalamudPlugin
     readonly IGameGui gameGui;
     bool useVendors = true, gatherMaterials = true;
     Sourcing? sourcing;
-    Sourcing Costs => sourcing ??= new(prices, catalog.Vendors.Prices, catalog.Recipes, catalog.GatheringItems, useVendors, gatherMaterials);
+    Sourcing Costs => sourcing ??= Engine(Rules, false);
     readonly IPluginLog log;
     readonly Market market = new();
     readonly Task<Catalog> loading;
@@ -45,16 +45,17 @@ public sealed partial class Plugin : IDalamudPlugin
     bool scrollTop;
     static readonly string[] Sorts = ["Difficulty", "Profit", "Units sold per day", "Return on investment", "Cost", "Name"];
     static readonly string[] Professions = ["All jobs", .. Catalog.Jobs];
-    static readonly string[] Tabs = ["Opportunities", "Catalog", "Recipe", "Shopping list"];
+    static readonly string[] Tabs = ["Opportunities", "Catalog", "Recipe", "Shopping list", "Workshop"];
     static readonly GameInventoryType[] Bags = [GameInventoryType.Inventory1,GameInventoryType.Inventory2,
         GameInventoryType.Inventory3,GameInventoryType.Inventory4,GameInventoryType.Crystals];
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IPlayerState player,
-        IGameInventory inventory, IDataManager data, IPluginLog log, IGameGui gameGui)
+        IGameInventory inventory, IDataManager data, IPluginLog log, IGameGui gameGui, IUnlockState unlock, IAetheryteList teleports, IChatGui chat, ICondition condition)
     {
         this.pi = pi; this.commands = commands; this.player = player; this.inventory = inventory;
         this.data = data; this.log = log;
         this.gameGui = gameGui;
+        this.unlock = unlock; this.teleports = teleports; this.chat = chat; this.condition = condition;
         var game = data.GameData;
         loading = Task.Run(() => new Catalog(game.Excel, game));
         foreach (var cmd in new[] { "/craftmarket", "/gils" })
@@ -71,13 +72,15 @@ public sealed partial class Plugin : IDalamudPlugin
         commands.RemoveHandler("/craftmarket");
         commands.RemoveHandler("/gils");
         scan?.Cancel();
+        StopTimer();
+        SaveProfile(true);
         market.Dispose();
     }
 
     string CachePath(uint id) => Path.Combine(pi.ConfigDirectory.FullName, $"world-{id}.json");
     void SetWorld(uint id)
     {
-        world = id;
+        world = id; books.Clear(); failed.Clear(); retry.Clear(); Changed();
         prices = [];
         sourcing = null;
         dirty = true;
@@ -89,7 +92,7 @@ public sealed partial class Plugin : IDalamudPlugin
             try
             {
                 var saved = Market.Load(file);
-                updates.Enqueue(() => { prices = saved; sourcing = null; status = saved.Count == 0 ? "Scan the market or open the catalog." : $"Loaded {saved.Count:N0} cached prices."; });
+                updates.Enqueue(() => { prices = saved; Changed(); status = saved.Count == 0 ? "Scan the market or open the catalog." : $"Loaded {saved.Count:N0} cached prices."; });
             }
             catch (Exception e) { updates.Enqueue(() => status = "Could not load cached prices: " + e.Message); }
             finally { updates.Enqueue(Finish); }
@@ -104,11 +107,11 @@ public sealed partial class Plugin : IDalamudPlugin
         scan = null;
     }
 
-    void Start(IEnumerable<Plan> plans, bool force)
+    void Start(IEnumerable<Plan> plans, bool force, uint[]? retryIds = null)
     {
         if (scan != null || world == 0) return;
         var now = Market.Now;
-        var ids = Sourcing.Dependencies(plans, catalog.Recipes)
+        var ids = (retryIds ?? Sourcing.Dependencies(plans, catalog.Recipes))
             .Where(catalog.Tradable.Contains).Distinct()
             .Where(i => force || !prices.TryGetValue(i, out var q) || now - q.Checked > 900000).ToArray();
         if (ids.Length == 0) { status = "Nothing to scan. Prices fetched in the last 15 minutes are cached."; return; }
@@ -130,7 +133,9 @@ public sealed partial class Plugin : IDalamudPlugin
                     {
                         for (int i = Math.Max(0, ((n - 1) / 80) * 80); i < n; i++) prices.Remove(ids[i]);
                         foreach (var pair in result) prices[pair.Key] = pair.Value;
-                        sourcing = null;
+                        foreach (var pair in result) { failed.Remove(pair.Key); books.Remove(pair.Key); away.Remove((world, pair.Key)); }
+                        foreach (var id in ids.Skip(Math.Max(0, ((n - 1) / 80) * 80)).Take(80)) if (!result.ContainsKey(id)) failed.Add(id);
+                        Changed();
                         progress = (float)n / ids.Length;
                         status = $"Universalis   {n:N0} / {ids.Length:N0}";
                         dirty = true;
@@ -140,7 +145,7 @@ public sealed partial class Plugin : IDalamudPlugin
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             { updates.Enqueue(() => status = "Scan stopped. Prices already fetched have been saved."); }
-            catch (Exception e) { updates.Enqueue(() => { log.Error(e, "Market scan"); status = "Could not load or save prices: " + e.Message; }); }
+            catch (Exception e) { updates.Enqueue(() => { failed.UnionWith(ids.Where(id => !prices.TryGetValue(id, out var q) || q.Checked < now)); log.Error(e, "Market scan"); status = "Could not load or save prices: " + e.Message; }); }
             finally { updates.Enqueue(Finish); }
         });
     }
@@ -151,9 +156,11 @@ public sealed partial class Plugin : IDalamudPlugin
         if (character != player.ContentId)
         {
             if (scan != null) { scan.Cancel(); return; }
+            StopTimer(); SaveProfile(true);
             character = player.ContentId;
             basket.Clear(); gatherReport = null; nextSnapshot = 0;
             SetWorld(player.HomeWorld.RowId);
+            LoadProfile();
         }
         if (Environment.TickCount64 < nextSnapshot) return;
         nextSnapshot = Environment.TickCount64 + 2000;
@@ -164,16 +171,44 @@ public sealed partial class Plugin : IDalamudPlugin
             if (levels[i] != level) dirty = true;
             levels[i] = level;
         }
-        owned.Clear();
+        owned.Clear(); hqStock.Clear();
         foreach (var bag in Bags)
             foreach (var item in inventory.GetInventoryItems(bag))
                 if (item.BaseItemId > 0 && !item.IsCollectable)
+                {
                     owned[item.BaseItemId] = owned.GetValueOrDefault(item.BaseItemId) + (int)item.Quantity;
+                    if (item.IsHq) hqStock[item.BaseItemId] = hqStock.GetValueOrDefault(item.BaseItemId) + (int)item.Quantity;
+                }
+    }
+
+    long nextProbe;
+    bool ShouldLoadProfile()
+    {
+        if (Environment.TickCount64 < nextProbe) return false;
+        nextProbe = Environment.TickCount64 + 10000;
+        return File.Exists(Path.Combine(pi.ConfigDirectory.FullName, $"workshop-{player.ContentId}.json"));
     }
 
     void Draw()
     {
-        while (updates.TryDequeue(out var update)) update();
+        while (updates.TryDequeue(out var update))
+        {
+            try { update(); }
+            catch (Exception e) { log.Error(e, "Workshop update"); status = "Could not process this update. Check your plan."; }
+        }
+        if (character == 0 && !visible && player.IsLoaded && player.ContentId != 0 && loading.IsCompletedSuccessfully && scan == null && ShouldLoadProfile())
+        {
+            catalog = loading.Result;
+            Snapshot();
+        }
+        if (character != 0 && (!player.IsLoaded || character != player.ContentId))
+        {
+            StopTimer(); SaveProfile(true);
+            if (scan != null) scan.Cancel();
+            character = 0; nextProbe = 0;
+        }
+        if (pendingSave && Environment.TickCount64 >= nextSave) SaveProfile(false);
+        if (character != 0 && player.IsLoaded && player.ContentId == character && ws.Alerts) Monitor();
         if (!visible) return;
         Theme();
         try
@@ -197,12 +232,16 @@ public sealed partial class Plugin : IDalamudPlugin
         catalog = loading.Result;
         if (!player.IsLoaded) { ImGui.TextUnformatted("Log in to use Craft & Market."); return; }
         Snapshot();
+        if (player.ContentId != character || character == 0) return;
+        if (blocked) ImGui.TextColored(Amber, "Profile unavailable. Changes will not be saved.");
         Header();
         SourcingBar();
         ImGui.Separator();
         if (tab <= 1) ListView();
         else if (tab == 2) Detail();
-        else Shopping();
+        else if (tab == 3) Shopping();
+        else Workshop();
+        if (ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && (ImGui.IsMouseReleased(ImGuiMouseButton.Left) || ImGui.IsAnyItemActive())) Touch();
     }
 
     void Switch(int index)
@@ -223,7 +262,7 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         var query = Matching().Select(p => Result.Calculate(p, prices, hq, fee, Costs));
         if (tab == 0) query = query.Where(r => r.Profit >= minimum && r.Sale?.Daily >= demand &&
-            (budget == 0 || r.Cost <= budget) && (!fresh || r.Oldest >= Market.Now - 86400000));
+            (budget == 0 || r.Cost <= budget) && (!fresh || r.Oldest >= Market.Now - 86400000) && Passes(r.Plan));
         var ordered = sort switch
         {
             1 => query.OrderByDescending(r => r.Profit),
@@ -283,7 +322,7 @@ public sealed partial class Plugin : IDalamudPlugin
             }
             ImGui.EndTable();
         }
-        if (changed) { dirty = true; page = 0; scrollTop = true; }
+        if (changed) { tips.Clear(); dirty = true; page = 0; scrollTop = true; }
     }
 
     static readonly string[] Columns = ["Item", "Job / Lv.", "Difficulty", "Price", "Cost", "Profit", "Units/day", "Age"];

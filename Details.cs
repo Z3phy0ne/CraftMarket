@@ -75,7 +75,7 @@ public sealed partial class Plugin
         ImGui.SameLine();
         if (Primary("Add to list"))
         {
-            basket[p] = Math.Min(999, basket.GetValueOrDefault(p) + batches);
+            Before(); basket[p] = Math.Min(999, basket.GetValueOrDefault(p) + batches);
             if (gatherReport?.Recipe == null) gatherReport = null;
         }
         ImGui.SameLine();
@@ -83,6 +83,13 @@ public sealed partial class Plugin
         ImGui.SameLine();
         var batchProfit = s?.Estimate > 0 ? s.Estimate * p.Yield * batches * (100 - fee) / 100 - Costs.Make(p, batches).Cost : null;
         ImGui.TextUnformatted($"On list: {basket.GetValueOrDefault(p)}   ·   Batch profit: {Gil(batchProfit)}");
+        if (Btn(ws.Favorites.ContainsKey(p.RecipeId) ? "Unpin" : "Favorite"))
+        { if (!ws.Favorites.Remove(p.RecipeId)) ws.Favorites[p.RecipeId] = hq; Touch(); }
+        if (Next("Market details")) Go(2);
+        if (Next("Check gear")) Go(3);
+        if (Next("Batch planner")) Go(5);
+        if (Next("History")) Go(6);
+        if (Next("Watch")) { target = p.Id; Go(12); }
         GatherFeedback(p);
         ImGui.Separator();
         Section(FontAwesomeIcon.BoxOpen, "Materials", "Expand to compare prices and locate vendors. Shopping list deducts inventory.");
@@ -117,6 +124,8 @@ public sealed partial class Plugin
                     ImGui.SameLine();
                     VendorsFor(id);
                 }
+                if (Btn("Choose source")) { material = id; Go(4); }
+                ImGui.SameLine();
                 if (ImGui.SmallButton("Copy")) ImGui.SetClipboardText(catalog.Name(id));
                 ImGui.SameLine();
                 if (ImGui.SmallButton("Copy Garland Tools link"))
@@ -170,9 +179,12 @@ public sealed partial class Plugin
             {
                 var p = pair.Key;
                 ImGui.PushID((int)p.RecipeId);
+                if (ImGui.SmallButton("-") && pair.Value > 1) { Before(); basket[p]--; }
+                if (Next("+") && pair.Value < 999) { Before(); basket[p]++; }
+                ImGui.SameLine();
                 if (ImGui.SmallButton("Remove"))
                 {
-                    basket.Remove(p);
+                    Before(); basket.Remove(p);
                     gatherReport = null;
                 }
                 ImGui.SameLine();
@@ -181,7 +193,13 @@ public sealed partial class Plugin
                 ImGui.PopID();
             }
             ImGui.Separator();
-            SupplyRows(Costs.Prepare(basket, owned), copy);
+            if (Btn("Saved plans")) Go(1);
+            if (Next("Choose sources")) Go(4);
+            if (Next("World shopping")) Go(7);
+            if (Next("Trip")) Go(8);
+            if (Next("Craft queue")) Go(9);
+            if (Next("Check whole stacks")) FetchDetails(Work(), [world]);
+            SupplyRows(Prepare(basket), copy);
         }
         ImGui.EndChild();
     }

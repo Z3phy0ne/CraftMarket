@@ -3,11 +3,13 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- State fields are populated by the plugin UI and JSON in production. -->
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
     <OutputType>Exe</OutputType>
     <Dev>$(APPDATA)\XIVLauncher\addon\Hooks\dev</Dev>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Catalog.cs;../Market.cs;../GatherPlan.cs;../Vendors.cs;../Sourcing.cs"/>
+    <Compile Include="../Catalog.cs;../Market.cs;../GatherPlan.cs;../Vendors.cs;../Sourcing.cs;../Depth.cs;../WorkshopState.cs"/>
     <Reference Include="Lumina" HintPath="$(Dev)\Lumina.dll" />
     <Reference Include="Lumina.Excel" HintPath="$(Dev)\Lumina.Excel.dll" />
   </ItemGroup>

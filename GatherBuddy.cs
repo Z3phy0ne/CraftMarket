@@ -35,7 +35,7 @@ public sealed partial class Plugin
             nextSnapshot = 0;
             Snapshot();
             var crafts = recipe == null ? basket : new Dictionary<Plan, int> { { recipe, count } };
-            var materials = Costs.Prepare(crafts, owned).Export(owned);
+            var materials = Prepare(crafts).Export(owned);
             var text = materials.ToClipboardText(name);
             if (text == null)
             {

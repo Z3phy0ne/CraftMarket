@@ -28,7 +28,7 @@ record Result(Plan Plan, Sale? Sale, long? Cost, long? Profit, long Oldest)
     }
 }
 
-sealed class Market : IDisposable
+sealed partial class Market : IDisposable
 {
     readonly HttpClient client = new() { Timeout = TimeSpan.FromSeconds(25) };
     public Market() => client.DefaultRequestHeaders.UserAgent.ParseAdd("CraftMarket-Dalamud/1.0");

@@ -114,3 +114,56 @@ foreach(var plan in c.All) real.Make(plan);
 Console.WriteLine($"all priced in {clock.ElapsedMilliseconds}ms");
 var order=real.Prepare(new Dictionary<Plan,int>{{loft,1}},new Dictionary<uint,int>());
 Console.WriteLine(string.Join(", ",order.Lines.Select(x=>$"{x.Key.Route} {c.Name(x.Key.Id)} ×{x.Value}")));
+var testLots=new[]{new Lot(99,100,false,42),new Lot(6,130,false,42)};
+Check(Depth.Choose(testLots,6,0)?.Cash==780,"whole stacks beat cheapest unit");
+Check(Depth.Choose(testLots,7,5)?.Cash==10395,"stack fee");
+Check(Depth.Choose(testLots,106,0)==null,"no phantom supply");
+Check(Depth.Choose(testLots,7,0,180) is {Shop:1,Cash:960},"combine market and NPC");
+var random=new Random(22);
+for(int test=0;test<400;test++)
+{
+    int cnt=random.Next(1,10),target=random.Next(1,50),shop=random.Next(0,20);
+    var lots=Enumerable.Range(0,cnt).Select(i=>new Lot(random.Next(1,20),random.Next(1,40),false,42)).ToArray();
+    long? optimum=null;
+    for(int mask=0;mask<1<<cnt;mask++)
+    {
+        int n=0;long sum=0;
+        for(int i=0;i<cnt;i++)if((mask&(1<<i))!=0){n+=lots[i].Quantity;sum+=lots[i].Price(5);}
+        if(n<target&&shop==0)continue;
+        sum+=Math.Max(0,target-n)*shop;
+        if(!optimum.HasValue||sum<optimum)optimum=sum;
+    }
+    if(optimum!=Depth.Choose(lots,target,5,shop)?.Cash)throw new Exception("listing optimization");
+}
+Check(true,"400 exhaustive listing comparisons");
+var locks=new Dictionary<uint,Rule>{{10,new(Route.Gather,Reserve:4)},{11,new(Route.Vendor)},{100,new(Route.Craft)}};
+var engine=new Sourcing(board,shops,recipes,new HashSet<uint>{10},true,false,locks);
+var outcome=engine.Prepare(new Dictionary<Plan,int>{{finalA,1}},stock);
+Check(outcome.Export(stock).Targets[10]==10&&outcome.Cash==8,"reserve, craft, gather and NPC overrides");
+locks[10]=new(Route.Market,Hq:true);
+Check(new Sourcing(board,shops,recipes,new HashSet<uint>{10},true,false,locks).Best(10,1).Route==Route.Unknown,"HQ-only lock refuses NQ");
+var journal=new Batch{Recipe=102,Units=10,Purchases=[new("Test",10,100,0)],Seconds=[10,20,30,40]};
+journal.Sales.Add(new(Market.Now,4,300,60,false));
+Check(journal.Valid()&&journal.Left==6&&journal.Profit==740&&journal.Cash==1000&&journal.Payback()!=null,"partial sales, payback, cost basis");
+var pathTest=Path.Combine(AppContext.BaseDirectory,"profile-test.json");
+WorkshopState state=new(){Journal=[journal],Rules=locks,Current=new([new(102,3,301)],false,locks,stock,1)};
+for(int i=0;i<2;i++)WorkshopState.Save(pathTest,System.Text.Json.JsonSerializer.Serialize(state,WorkshopState.Json));
+File.WriteAllText(pathTest,"broken");
+var restored=WorkshopState.Load(pathTest,out string warning);
+Check(warning!=""&&restored.Journal.Single().Profit==740&&restored.Current?.Orders.Single().Count==3&&restored.Rules[10].Hq,"profile, ledger and backup recovery");
+Check(c.Windows.Count>100,"gathering windows");
+if(args.Contains("--live"))
+{
+    using var detail=new Market();
+    var quotes=await detail.Detail(42,[24511,2],default);
+    Check(quotes.Length==2&&quotes.All(x=>x.Trades.Length>0&&x.Offers.Length>0&&x.Upload>0&&x.Trades[0].Time>1000000000000),"Universalis multi-item detail");
+    var one=await detail.Detail(42,[24511],default);
+    Check(one.Single().Evidence(false,72).Count>0,"Universalis single item detail");
+}
+var artisan=Step.Artisan([new(100,5,3,0),new(101,2,2,0),new(102,3,0,0)]);
+using(var json=System.Text.Json.JsonDocument.Parse(artisan))
+{
+    var exported=json.RootElement.GetProperty("Recipes");
+    Check(exported.GetArrayLength()==2&&exported[0].GetProperty("Quantity").GetInt32()==2&&exported[1].GetProperty("ID").GetUInt32()==102,"Artisan remaining crafts in order");
+}
+if(args.Contains("--artisan-sample"))File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"artisan.json"),artisan);

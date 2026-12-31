@@ -20,7 +20,7 @@ public sealed partial class Plugin
         ImGui.TextColored(Soft, "Profit includes the value of gathered materials.");
         if (changed)
         {
-            sourcing = null; gatherReport = null;
+            Changed();
             dirty = true; page = 0; scrollTop = true;
         }
     }
@@ -46,7 +46,7 @@ public sealed partial class Plugin
             ImGui.TextColored(Soft, "Check shop access before traveling. Travel costs are excluded.");
             ImGui.Separator();
             int i = 0;
-            foreach (var vendor in vendors)
+            foreach (var vendor in vendors.Where(x => !ws.Exclude.Contains(x.Name) && !ws.Exclude.Contains(x.Place?.Zone ?? "")))
             {
                 ImGui.PushID(i++);
                 if (vendor.Place is { } place && data.GetExcelSheet<GameMap>().TryGetRow(place.Map, out var map))
@@ -75,6 +75,9 @@ public sealed partial class Plugin
         ImGui.TextColored(plan.Cash == null ? Amber : Mint, plan.Cash == null ? "Purchase total unavailable" : $"To spend: {Gil(plan.Cash)} gil");
         ImGui.SameLine();
         ImGui.TextColored(Soft, "After inventory · excludes travel and gathering time");
+        Note($"Stack checks: {plan.Picks.Count} inputs   /   Other market costs use unit estimates. Surplus value {Gil(plan.Waste)} gil.");
+        foreach (var (id, option) in plan.Picks)
+            Note($"{catalog.Name(id)}   {string.Join(" + ", option.Lots.Select(l => $"{l.Quantity} x {l.Unit}"))}  {(option.Limited ? "Best found" : "")}");
         foreach (var route in new[] { Route.Vendor, Route.Market, Route.Craft, Route.Gather, Route.Unknown })
         {
             var lines = plan.Lines.Where(x => x.Key.Route == route).OrderBy(x => catalog.Name(x.Key.Id)).ToList();
@@ -107,7 +110,7 @@ public sealed partial class Plugin
                 else if (route == Route.Market)
                 {
                     ImGui.SameLine();
-                    Amount($"{Gil(count * prices[id].Buy)} gil", Gold);
+                    Amount($"{Gil(plan.Picks.TryGetValue(id, out var pick) ? pick.Lots.Sum(x => x.Price(ws.BuyFee)) : count * Deep.Unit(id))} gil", Gold);
                 }
                 else if (route == Route.Gather && catalog.Sources.TryGetValue(id, out var sources))
                 {

@@ -32,6 +32,10 @@ sealed class Catalog
     }
 
     public readonly VendorIndex Vendors;
+    public readonly Dictionary<uint, uint> BookIds = [];
+    public readonly Dictionary<uint, Plan> ByRecipe = [];
+    public readonly Dictionary<string, uint> Territories = [];
+    public readonly Dictionary<(uint, string), List<(int Start, int Duration)>> Windows = [];
 
     public Catalog(ExcelModule data, Lumina.GameData? game = null)
     {
@@ -58,6 +62,8 @@ sealed class Catalog
             var plan = new Plan(r.RowId, id, r.AmountResult, (int)r.CraftType.RowId, lv.ClassJobLevel,
                 lv.Stars, book, r.IsExpert, r.IsSpecializationRequired, r.CanHq && r.ItemResult.Value.CanBeHq,
                 r.RequiredCraftsmanship, r.RequiredControl, parts.ToArray());
+            ByRecipe[plan.RecipeId] = plan;
+            if (r.SecretRecipeBook.RowId != 0) BookIds[plan.RecipeId] = r.SecretRecipeBook.RowId;
             if (!Recipes.TryGetValue(id, out var list)) Recipes[id] = list = [];
             list.Add(plan);
             if (Tradable.Contains(id)) All.Add(plan);
@@ -67,6 +73,30 @@ sealed class Catalog
         // GatheringItem covers mining and botany, including hidden nodes.
         GatheringItems.UnionWith(gather.Values.Where(Names.ContainsKey));
         var points = new Dictionary<uint, string>();
+        var trans = data.GetSheet<GatheringPointTransient>();
+        static int Minutes(int hhmm) => hhmm / 100 * 60 + hhmm % 100;
+        void Node(uint item, uint point, string label)
+        {
+            Source(item, label);
+            if (item == 0 || !trans.TryGetRow(point, out var info)) return;
+            var key = (item, label);
+            void Window(int start, int len)
+            {
+                if (start >= 1440 || len <= 0 || len >= 1440) return;
+                if (!Windows.TryGetValue(key, out var list)) Windows[key] = list = [];
+                if (!list.Contains((start, len))) list.Add((start, len));
+            }
+            if (info.GatheringRarePopTimeTable.RowId != 0)
+            {
+                var t = info.GatheringRarePopTimeTable.Value;
+                for (int i = 0; i < t.StartTime.Count; i++) Window(Minutes(t.StartTime[i]), Minutes(t.Duration[i]));
+            }
+            if (info.EphemeralStartTime < 2400 && info.EphemeralEndTime <= 2400)
+            {
+                int start = Minutes(info.EphemeralStartTime);
+                Window(start, (Minutes(info.EphemeralEndTime) - start + 1440) % 1440);
+            }
+        }
         foreach (var p in data.GetSheet<GatheringPoint>(Lumina.Data.Language.English))
         {
             if (p.TerritoryType.RowId <= 1 || p.GatheringPointBase.RowId == 0) continue;
@@ -76,12 +106,13 @@ sealed class Catalog
             if (zone.Length == 0) continue;
             var label = $"{job} {b.GatheringLevel} · {zone}";
             points[p.RowId] = label;
-            foreach (var entry in b.Item) Source(gather.GetValueOrDefault(entry.RowId), label);
+            Territories[zone] = p.TerritoryType.RowId;
+            foreach (var entry in b.Item) Node(gather.GetValueOrDefault(entry.RowId), p.RowId, label);
         }
         foreach (var group in data.GetSubrowSheet<GatheringItemPoint>())
             foreach (var entry in group)
                 if (points.TryGetValue(entry.GatheringPoint.RowId, out var label))
-                    Source(gather.GetValueOrDefault(entry.RowId), label);
+                    Node(gather.GetValueOrDefault(entry.RowId), entry.GatheringPoint.RowId, label);
         foreach (var f in data.GetSheet<FishParameter>(Lumina.Data.Language.English))
             if (f.FishingSpot.RowId != 0)
                 Source(f.Item.RowId, "FSH · " + f.FishingSpot.Value.PlaceName.Value.Name.ExtractText());

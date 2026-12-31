@@ -108,7 +108,7 @@ public sealed partial class Plugin
         return hit;
     }
 
-    static readonly FontAwesomeIcon[] TabIcons = [FontAwesomeIcon.ChartLine, FontAwesomeIcon.BookOpen, FontAwesomeIcon.Hammer, FontAwesomeIcon.ShoppingBasket];
+    static readonly FontAwesomeIcon[] TabIcons = [FontAwesomeIcon.ChartLine, FontAwesomeIcon.BookOpen, FontAwesomeIcon.Hammer, FontAwesomeIcon.ShoppingBasket,FontAwesomeIcon.Coins];
     void Navigation()
     {
         var start = ImGui.GetCursorScreenPos();
@@ -119,7 +119,7 @@ public sealed partial class Plugin
         {
             if (i != 0) ImGui.SameLine(0, 0);
             var pos = ImGui.GetCursorScreenPos();
-            var size = new Vector2(w / 4, h);
+            var size = new Vector2(w / Tabs.Length, h);
             var label = i == 3 ? $"{Tabs[i]}  ({basket.Count})" : Tabs[i];
             if (ImGui.InvisibleButton("##" + Tabs[i], size)) Switch(i);
             bool active = tab == i, hover = ImGui.IsItemHovered();
@@ -162,10 +162,10 @@ public sealed partial class Plugin
         var groupWidth = 7.65f * U + ImGui.CalcTextSize("HQ output").X + ImGui.CalcTextSize("Fee").X + ImGui.CalcTextSize("%").X;
         if (Width < groupWidth) ImGui.NewLine();
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, Width - groupWidth));
-        if (Toggle("HQ output", ref hq)) { dirty = true; page = 0; }
+        if (Toggle("HQ output", ref hq)) { Changed(); page = 0; }
         ImGui.SameLine(); ImGui.AlignTextToFramePadding(); ImGui.TextColored(Soft, "Fee");
         ImGui.SameLine(); ImGui.SetNextItemWidth(3.2f * U);
-        if (ImGui.InputInt("##fee", ref fee, 0, 0)) { fee = Math.Clamp(fee, 0, 100); dirty = true; }
+        if (ImGui.InputInt("##fee", ref fee, 0, 0)) { fee = Math.Clamp(fee, 0, 100); Changed(); }
         ImGui.SameLine(); ImGui.TextUnformatted("%");
         ImGui.PushStyleColor(ImGuiCol.Text, Soft);
         ImGui.TextWrapped(status);

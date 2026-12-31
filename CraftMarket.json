@@ -3,11 +3,9 @@
   "RepoUrl": "https://github.com/Z3phy0ne/CraftMarket",
   "IconUrl": "https://raw.githubusercontent.com/Z3phy0ne/CraftMarket/b6b6a44481dae1117b3913260be15dac97b19c63/images/icon.png",
   "Name": "Craft & Market",
-  "Punchline": "Find profitable recipes on your world.",
-  "Description": "Use /craftmarket or /gils to browse recipes, check your inventory and estimate profits using Universalis prices.",
+  "Punchline": "Plan profitable crafts, compare stacks and track your sales.",
+  "Description": "Open /gils or /craftmarket. Workshop suggests crafts for your time and budget, compares markets and NPCs, exports gathering and crafting lists, and tracks realized profit.",
+  "Changelog": "3.0.0 - Workshop: saved plans, Today recommendations, whole stacks, source locks, cross-world shopping, trips, Artisan export, sales journal, alerts and weekly goals. Start with a scan, then open Workshop > Today.",
   "ApplicableVersion": "any",
   "Tags": ["crafting","market","gil"]
 }
-
-
-
